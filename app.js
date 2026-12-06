@@ -7,7 +7,9 @@
 
 const KEY = 'liftlog.v1'; // storage key stays the same; data format is versioned inside
 const VERSION = 2;
-const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core'];
+const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core']; // muscle groups
+const CARDIO = 'Cardio';
+const ALL_GROUPS = [...GROUPS, CARDIO]; // the buttons at the top of a workout
 const LIBRARY = {
   Chest: ['Bench Press', 'Incline Bench Press', 'Decline Bench Press', 'Dumbbell Bench Press', 'Incline Dumbbell Press',
     'Smith Machine Bench Press', 'Machine Chest Press', 'Dumbbell Fly', 'Cable Fly', 'Pec Deck', 'Chest Dip', 'Push-up'],
@@ -27,6 +29,7 @@ const LIBRARY = {
   Glutes: ['Hip Thrust', 'Glute Bridge', 'Sumo Deadlift', 'Cable Kickback', 'Hip Abduction Machine'],
   Calves: ['Calf Raise', 'Seated Calf Raise', 'Leg Press Calf Raise'],
   Core: ['Cable Crunch', 'Weighted Crunch', 'Decline Sit-up', 'Hanging Leg Raise', 'Ab Wheel', 'Russian Twist', 'Pallof Press'],
+  Cardio: ['Treadmill', 'Cross-Trainer', 'Stair Stepper', 'Stationary Bike', 'Airdyne', 'Ski-Erg', 'Rower'],
 };
 const LIBRARY_GROUP = new Map(Object.entries(LIBRARY).flatMap(([g, names]) => names.map((n) => [n.toLowerCase(), g])));
 
@@ -140,11 +143,42 @@ const doneSets = (en) => en.sets.filter((s) => s.reps > 0);
 const workoutVolume = (w) => w.entries.reduce((t, en) => t + doneSets(en).reduce((a, s) => a + (s.kg || 0) * s.reps, 0), 0);
 const workoutSets = (w) => w.entries.reduce((t, en) => t + doneSets(en).length, 0);
 
+/* ---------- cardio: time + distance (km) or calories (kcal) ---------- */
+
+const isCardioEx = (id) => exById(id).group === CARDIO;
+// A cardio entry counts once it has a time; a weights entry once it has a set with reps.
+const entryDone = (en) => (en.cardio ? en.cardio.sec > 0 : doneSets(en).length > 0);
+const cardioEntries = (w) => w.entries.filter((en) => en.cardio && en.cardio.sec > 0);
+function cardioTotals(workouts) {
+  const t = { sec: 0, km: 0, kcal: 0 };
+  for (const w of workouts) for (const en of cardioEntries(w)) {
+    t.sec += en.cardio.sec;
+    if (en.cardio.value > 0) t[en.cardio.metric] += en.cardio.value;
+  }
+  return t;
+}
+function fmtDur(sec) {
+  sec = Math.round(sec || 0);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+const fmtMins = (sec) => `${fmtNum(Math.round(sec / 60))} min`;
+// Rowing and ski machines show pace per 500 m; everything else per km.
+const per500 = (id) => /rower|ski-erg/i.test(exById(id).name);
+function cardioDerived(en) {
+  const c = en.cardio;
+  if (!c || !(c.sec > 0) || !(c.value > 0)) return '';
+  if (c.metric === 'kcal') return `${fmtNum(c.value / (c.sec / 60))} kcal/min`;
+  const pace = per500(en.exerciseId) ? `${fmtDur(c.sec / (c.value * 2))} /500m` : `${fmtDur(c.sec / c.value)} /km`;
+  return `${pace} · ${fmtNum(c.value / (c.sec / 3600))} km/h`;
+}
+const fmtCardio = (c) => `${fmtDur(c.sec)}${c.value > 0 ? ` · ${fmtNum(c.value)} ${c.metric}` : ''}`;
+
 function sortWorkouts() { state.workouts.sort((a, b) => new Date(b.start) - new Date(a.start)); }
 
 function cleanWorkout(w) {
   w.entries.forEach((en) => { en.sets = doneSets(en).map((s) => ({ kg: s.kg || 0, reps: s.reps })); });
-  w.entries = w.entries.filter((en) => en.sets.length);
+  w.entries = w.entries.filter(entryDone);
   return w.entries.length > 0;
 }
 
@@ -154,7 +188,7 @@ function lastTime(exerciseId, w) {
   for (const p of state.workouts) { // sorted newest first
     if (p.id === w.id || new Date(p.start) >= before) continue;
     const en = p.entries.find((e) => e.exerciseId === exerciseId);
-    if (en && en.sets.length) return { date: p.start, sets: en.sets };
+    if (en && entryDone(en)) return { date: p.start, sets: en.sets, cardio: en.cardio };
   }
   return null;
 }
@@ -284,6 +318,7 @@ function renderHome() {
       <div class="welcome-lines">
         <div><span class="k">this week</span> <b>${thisWeek.length}</b> workout${thisWeek.length === 1 ? '' : 's'} · <b>${fmtAxis(Math.round(vol))}</b> kg</div>
         <div><span class="k">streak</span> <b>${streak}</b> week${streak === 1 ? '' : 's'}</div>
+        ${cardioTotals(thisWeek).sec ? `<div><span class="k">cardio</span> <b>${fmtMins(cardioTotals(thisWeek).sec)}</b> this week</div>` : ''}
       </div>
       <div class="week-strip" role="img" aria-label="This week: ${thisWeek.length} workouts">${strip}</div>
     </section>
@@ -299,6 +334,7 @@ function renderEditor(w, isActive) {
   const entries = w.entries.map((en, ei) => {
     const ex = exById(en.exerciseId);
     const last = lastTime(en.exerciseId, w);
+    if (en.cardio) return cardioCard(en, ei, ex, last);
     const pr = entryPRs(en, w);
     const rows = en.sets.map((s, si) => {
       const hint = last && last.sets[si];
@@ -327,7 +363,7 @@ function renderEditor(w, isActive) {
   }).join('');
 
   const groups = w.groups || [];
-  const groupButtons = GROUPS.map((g) => `<button class="chip ${groups.includes(g) ? 'on' : ''}" data-act="toggle-group" data-group="${g}" aria-pressed="${groups.includes(g)}">${g}</button>`).join('');
+  const groupButtons = ALL_GROUPS.map((g) => `<button class="chip ${groups.includes(g) ? 'on' : ''}" data-act="toggle-group" data-group="${g}" aria-pressed="${groups.includes(g)}">${g}</button>`).join('');
 
   return `
     <div class="wk-head">
@@ -351,9 +387,37 @@ function renderEditor(w, isActive) {
   `;
 }
 
+// Cardio entry: time (min + sec) and one total — distance (km) or calories (kcal).
+function cardioCard(en, ei, ex, last) {
+  const c = en.cardio;
+  const lc = last && last.cardio && last.cardio.metric === c.metric ? last.cardio : null;
+  const lm = last && last.cardio ? Math.floor(last.cardio.sec / 60) : null;
+  const ls = last && last.cardio ? last.cardio.sec % 60 : null;
+  const curM = c.sec != null ? Math.floor(c.sec / 60) : '';
+  const curS = c.sec != null && c.sec % 60 ? c.sec % 60 : '';
+  return `
+    <div class="card" id="entry-${ei}">
+      <div class="entry-head">
+        <h3>${esc(ex.name)}</h3>
+        <button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>
+      </div>
+      <div class="last">${last && last.cardio ? `Last time (${fmtDay(new Date(last.date))}): ${fmtCardio(last.cardio)}` : 'First time logging this'}</div>
+      <div class="cardio-row head"><span>min</span><span>sec</span><span>${c.metric === 'km' ? 'distance' : 'calories'}</span><span></span></div>
+      <div class="cardio-row">
+        <input data-c="min" data-ei="${ei}" inputmode="numeric" pattern="[0-9]*" aria-label="Minutes" value="${curM}" placeholder="${lm ?? 'min'}">
+        <input data-c="sec" data-ei="${ei}" inputmode="numeric" pattern="[0-9]*" aria-label="Seconds" value="${curS}" placeholder="${ls ?? 'sec'}">
+        <input data-c="value" data-ei="${ei}" inputmode="decimal" aria-label="${c.metric === 'km' ? 'Distance in km' : 'Calories'}" value="${c.value ?? ''}" placeholder="${lc ? lc.value : c.metric}">
+        <button class="unit-btn" data-act="cardio-metric" data-ei="${ei}" aria-label="Switch between km and kcal">
+          <span class="${c.metric === 'km' ? 'on' : ''}">km</span><span class="${c.metric === 'kcal' ? 'on' : ''}">kcal</span>
+        </button>
+      </div>
+      <div class="cardio-derived">${cardioDerived(en)}</div>
+    </div>`;
+}
+
 // Dropdown of exercises, limited to the muscle groups switched on (all groups if none are).
 function exerciseDropdown(selected) {
-  const groups = selected.length ? GROUPS.filter((g) => selected.includes(g)) : GROUPS;
+  const groups = selected.length ? ALL_GROUPS.filter((g) => selected.includes(g)) : ALL_GROUPS;
   const opts = groups.map((g) => {
     const list = state.exercises.filter((e) => e.group === g && !e.archived).sort((a, b) => a.name.localeCompare(b.name));
     return list.length ? `<optgroup label="${g}">${list.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>` : '';
@@ -372,7 +436,7 @@ function renderNewExercise() {
     <div class="card new-ex">
       <div class="label">new exercise</div>
       <input data-newex value="${esc(n.name)}" placeholder="Exercise name" autocomplete="off" enterkeyhint="done">
-      <div class="chips">${GROUPS.map((g) => `<button class="chip ${n.group === g ? 'on' : ''}" data-act="newex-group" data-group="${g}">${g}</button>`).join('')}</div>
+      <div class="chips">${ALL_GROUPS.map((g) => `<button class="chip ${n.group === g ? 'on' : ''}" data-act="newex-group" data-group="${g}">${g}</button>`).join('')}</div>
       <div class="row">
         <button class="btn" data-act="newex-cancel">cancel</button>
         <button class="btn primary" data-act="newex-save">add</button>
@@ -383,7 +447,13 @@ function renderNewExercise() {
 function addEntry(exerciseId) {
   const w = editing();
   if (!w) return;
-  w.entries.push({ exerciseId, sets: [{ kg: null, reps: null }] });
+  if (isCardioEx(exerciseId)) {
+    // Start with whichever measure (km or kcal) was used last time on this machine.
+    const last = lastTime(exerciseId, w);
+    w.entries.push({ exerciseId, sets: [], cardio: { sec: null, metric: last && last.cardio ? last.cardio.metric : 'km', value: null } });
+  } else {
+    w.entries.push({ exerciseId, sets: [{ kg: null, reps: null }] });
+  }
   save(); render();
   const el = document.getElementById(`entry-${w.entries.length - 1}`);
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -394,13 +464,16 @@ function addEntry(exerciseId) {
 // Groups the user tapped, or (for older workouts) the groups of the exercises done.
 function workoutGroups(w) {
   if (w.groups && w.groups.length) return w.groups;
-  return GROUPS.filter((g) => w.entries.some((en) => exById(en.exerciseId).group === g));
+  return ALL_GROUPS.filter((g) => w.entries.some((en) => exById(en.exerciseId).group === g));
 }
 
 function historyItem(w) {
   const names = w.entries.map((en) => exById(en.exerciseId).name);
   const mins = w.end ? Math.round((new Date(w.end) - new Date(w.start)) / 60000) : null;
-  const meta = [`${workoutSets(w)} sets`, fmtKg(workoutVolume(w))];
+  const meta = [];
+  if (workoutSets(w)) meta.push(`${workoutSets(w)} set${workoutSets(w) === 1 ? '' : 's'}`, fmtKg(workoutVolume(w)));
+  const ct = cardioTotals([w]);
+  if (ct.sec) meta.push(`cardio ${fmtDur(ct.sec)}${ct.km ? ` · ${fmtNum(ct.km)} km` : ''}${ct.kcal ? ` · ${fmtNum(ct.kcal)} kcal` : ''}`);
   if (mins && mins > 0 && mins < 600) meta.push(`${mins} min`);
   const prs = workoutPRCount(w);
   if (prs) meta.push(`<span class="accent">★ ${prs} PR${prs === 1 ? '' : 's'}</span>`);
@@ -433,8 +506,22 @@ function renderSummary(w) {
   const prRows = prs.map(({ en, pr }) => pr.list.map((p) => `
     <div class="sum-row"><span>★ ${esc(exById(en.exerciseId).name)} <span class="muted">· ${p.type}</span></span><span><b>${p.value}</b> <span class="muted small">was ${p.prev}</span></span></div>`).join('')).join('');
 
+  const ct = cardioTotals([w]);
   const exCards = w.entries.map((en) => {
     const last = lastTime(en.exerciseId, w);
+    if (en.cardio) {
+      const lc = last && last.cardio;
+      const same = lc && lc.metric === en.cardio.metric && lc.value > 0 && en.cardio.value > 0;
+      const cmp = lc
+        ? `last ${fmtDay(new Date(last.date))}: ${fmtCardio(lc)}<br>time ${pctChange(en.cardio.sec, lc.sec)}${same ? ` · ${en.cardio.metric} ${pctChange(en.cardio.value, lc.value)}` : ''}`
+        : 'first time logging this';
+      return `
+      <div class="card">
+        <h3>${esc(exById(en.exerciseId).name)}</h3>
+        <div class="sum-sets">${fmtCardio(en.cardio)}${cardioDerived(en) ? ` <span class="muted">· ${cardioDerived(en)}</span>` : ''}</div>
+        <div class="last">${cmp}</div>
+      </div>`;
+    }
     const v = setsVolume(en.sets);
     const cmp = last
       ? `last ${fmtDay(new Date(last.date))}: ${last.sets.map(fmtSet).join(' · ')}<br>volume ${fmtKg(v)} vs ${fmtKg(setsVolume(last.sets))} ${pctChange(v, setsVolume(last.sets))}`
@@ -453,9 +540,11 @@ function renderSummary(w) {
       <div class="welcome-sub">${fmtDate(w.start)}${groups.length ? ` · ${groups.join(' / ')}` : ''}</div>
       <div class="welcome-lines">
         ${mins > 0 && mins < 600 ? `<div><span class="k">duration</span> <b>${mins}</b> min</div>` : ''}
-        <div><span class="k">volume</span> <b>${fmtKg(vol)}</b> ${prev ? `${pctChange(vol, workoutVolume(prev))} <span class="muted small">vs ${fmtDay(new Date(prev.start))}</span>` : ''}</div>
-        <div><span class="k">sets</span> <b>${workoutSets(w)}</b> · ${w.entries.length} exercise${w.entries.length === 1 ? '' : 's'}</div>
-        <div><span class="k">PRs</span> <b class="${prTotal ? 'accent' : ''}">${prTotal ? `★ ${prTotal}` : '0'}</b></div>
+        ${workoutSets(w) ? `
+        <div><span class="k">volume</span> <b>${fmtKg(vol)}</b> ${prev && workoutVolume(prev) ? `${pctChange(vol, workoutVolume(prev))} <span class="muted small">vs ${fmtDay(new Date(prev.start))}</span>` : ''}</div>
+        <div><span class="k">sets</span> <b>${workoutSets(w)}</b> · ${w.entries.length - cardioEntries(w).length} exercise${w.entries.length - cardioEntries(w).length === 1 ? '' : 's'}</div>
+        <div><span class="k">PRs</span> <b class="${prTotal ? 'accent' : ''}">${prTotal ? `★ ${prTotal}` : '0'}</b></div>` : ''}
+        ${ct.sec ? `<div><span class="k">cardio</span> <b>${fmtDur(ct.sec)}</b>${ct.km ? ` · <b>${fmtNum(ct.km)}</b> km` : ''}${ct.kcal ? ` · <b>${fmtNum(ct.kcal)}</b> kcal` : ''}</div>` : ''}
       </div>
     </section>
     ${prTotal ? `<h2>personal records</h2><div class="card">${prRows}</div>` : ''}
@@ -683,7 +772,7 @@ function muscleBars(r) {
     if (new Date(w.start) < since) continue;
     for (const en of w.entries) {
       const g = exById(en.exerciseId).group;
-      counts[g] = (counts[g] || 0) + doneSets(en).length;
+      if (g in counts) counts[g] += doneSets(en).length;
     }
   }
   const rows = Object.entries(counts).map(([g, v]) => ({ g, v })).sort((a, b) => b.v - a.v);
@@ -698,7 +787,7 @@ function muscleBars(r) {
 
 function exerciseSection() {
   const counts = new Map();
-  for (const w of state.workouts) for (const en of w.entries) counts.set(en.exerciseId, (counts.get(en.exerciseId) || 0) + 1);
+  for (const w of state.workouts) for (const en of w.entries) if (!en.cardio) counts.set(en.exerciseId, (counts.get(en.exerciseId) || 0) + 1);
   if (!counts.size) return '';
   if (!view.statsEx || !counts.has(view.statsEx)) view.statsEx = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const exId = view.statsEx;
@@ -765,6 +854,40 @@ function exerciseSection() {
     </div>`;
 }
 
+function cardioSection() {
+  if (!state.workouts.some((w) => cardioEntries(w).length)) return '';
+  const ws = weekStart(new Date());
+  const wk = cardioTotals(state.workouts.filter((w) => new Date(w.start) >= ws));
+  const r = getRange('cardio');
+  const from = rangeBuckets(r)[0].start;
+  const items = bucketize(r, (w) => cardioTotals([w]).sec / 60).map((b) => ({ ...b, value: Math.round(b.value) }));
+  const inRange = state.workouts.filter((w) => new Date(w.start) >= from);
+  const tot = cardioTotals(inRange);
+  // Minutes per machine within the selected range.
+  const byMachine = new Map();
+  for (const w of inRange) for (const en of cardioEntries(w)) byMachine.set(en.exerciseId, (byMachine.get(en.exerciseId) || 0) + en.cardio.sec);
+  const rows = [...byMachine.entries()].sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...rows.map((x) => x[1]));
+  const machineBars = rows.map(([id, sec]) => `
+    <div class="hbar wide">
+      <span>${esc(exById(id).name)}</span>
+      <div class="track"><div class="fill" style="width:${(sec / max) * 100}%"></div></div>
+      <span class="num">${Math.round(sec / 60)}m</span>
+    </div>`).join('');
+  return `
+    <h2>Cardio</h2>
+    <div class="tiles">
+      <div class="tile"><div class="k">This week</div><div class="v">${Math.round(wk.sec / 60)}</div><div class="d">minutes</div></div>
+      <div class="tile"><div class="k">This week</div><div class="v">${wk.km ? fmtNum(wk.km) : wk.kcal ? fmtNum(wk.kcal) : '–'}</div><div class="d">${wk.km ? `km${wk.kcal ? ` · ${fmtNum(wk.kcal)} kcal` : ''}` : wk.kcal ? 'kcal' : 'distance / calories'}</div></div>
+    </div>
+    <div class="card" style="margin-top:10px">
+      ${chartHead(`Cardio minutes per ${RANGE_UNIT[r]}`, 'cardio')}
+      ${barChart(items, { title: `Cardio minutes per ${RANGE_UNIT[r]}`, fmt: (v) => `${v} min`, axisFmt: (v) => String(Math.round(v)) })}
+      <div class="small muted" style="margin:10px 0 2px">In this range: <b>${fmtMins(tot.sec)}</b>${tot.km ? ` · <b>${fmtNum(tot.km)}</b> km` : ''}${tot.kcal ? ` · <b>${fmtNum(tot.kcal)}</b> kcal` : ''}</div>
+      ${machineBars}
+    </div>`;
+}
+
 function renderStats() {
   if (!state.workouts.length) return `<h1>Stats</h1><p class="empty">Log your first workout to see stats.</p>`;
   const weeks = weeklyBuckets(12);
@@ -805,6 +928,7 @@ function renderStats() {
       ${chartHead('Sets by muscle group', 'muscles')}
       ${muscleBars(rM)}
     </div>
+    ${cardioSection()}
     ${exerciseSection()}
   `;
 }
@@ -851,7 +975,7 @@ function libraryList(q) {
   };
   const visible = state.exercises.filter((e) => !ql || e.name.toLowerCase().includes(ql));
   let html = '';
-  for (const g of GROUPS) {
+  for (const g of ALL_GROUPS) {
     const list = visible.filter((e) => e.group === g && !e.archived).sort((a, b) => a.name.localeCompare(b.name));
     if (list.length) html += `<h2>${g} (${list.length})</h2><div class="lib-group">${list.map(row).join('')}</div>`;
   }
@@ -881,7 +1005,7 @@ function renderExerciseEdit() {
       <div class="label">name</div>
       <input data-libname value="${esc(d.name)}" placeholder="Exercise name" autocomplete="off">
       <div class="label" style="margin-top:12px">muscle group</div>
-      <div class="chips">${GROUPS.map((g) => `<button class="chip ${d.group === g ? 'on' : ''}" data-act="libedit-group" data-group="${g}">${g}</button>`).join('')}</div>
+      <div class="chips">${ALL_GROUPS.map((g) => `<button class="chip ${d.group === g ? 'on' : ''}" data-act="libedit-group" data-group="${g}">${g}</button>`).join('')}</div>
       <button class="btn primary" data-act="lib-save">save</button>
     </div>
     ${isNew ? '' : `
@@ -943,7 +1067,7 @@ const actions = {
     const w = editing(); if (!w) return;
     const g = t.dataset.group;
     w.groups = w.groups || [];
-    w.groups = w.groups.includes(g) ? w.groups.filter((x) => x !== g) : GROUPS.filter((x) => x === g || w.groups.includes(x));
+    w.groups = w.groups.includes(g) ? w.groups.filter((x) => x !== g) : ALL_GROUPS.filter((x) => x === g || w.groups.includes(x));
     save(); render();
   },
   'newex-group'(t) { view.newEx.group = t.dataset.group; render(); },
@@ -956,7 +1080,7 @@ const actions = {
     let ex = state.exercises.find((e) => e.name.toLowerCase() === name.toLowerCase());
     if (!ex) { ex = { id: uid(), name, group }; state.exercises.push(ex); }
     const w = editing();
-    if (w && w.groups && w.groups.length && !w.groups.includes(ex.group)) w.groups = GROUPS.filter((x) => x === ex.group || w.groups.includes(x));
+    if (w && w.groups && w.groups.length && !w.groups.includes(ex.group)) w.groups = ALL_GROUPS.filter((x) => x === ex.group || w.groups.includes(x));
     view.newEx = null;
     addEntry(ex.id);
   },
@@ -975,6 +1099,9 @@ const actions = {
     if (!group) { toast('Pick a muscle group'); return; }
     const clash = state.exercises.find((e) => e.name.toLowerCase() === name.toLowerCase() && e.id !== view.editEx);
     if (clash) { toast(`"${clash.name}" already exists`); return; }
+    if (view.editEx !== 'new' && usageCount(view.editEx) && (exById(view.editEx).group === CARDIO) !== (group === CARDIO)) {
+      toast('Logged exercises can’t switch between cardio and weights'); return;
+    }
     if (view.editEx === 'new') state.exercises.push({ id: uid(), name, group });
     else Object.assign(exById(view.editEx), { name, group });
     save(); view.editEx = null; render(); toast('Saved');
@@ -995,6 +1122,12 @@ const actions = {
   theme(t) {
     state.theme = t.dataset.theme || THEMES[(THEMES.indexOf(state.theme || 'auto') + 1) % THEMES.length];
     save(); applyTheme(); render();
+  },
+  'cardio-metric'(t) {
+    const en = editing().entries[+t.dataset.ei];
+    en.cardio.metric = en.cardio.metric === 'km' ? 'kcal' : 'km';
+    en.cardio.value = null; // a distance isn't a calorie count, so clear it
+    save(); render();
   },
   'add-set'(t) {
     const w = editing(); const en = w.entries[+t.dataset.ei];
@@ -1063,6 +1196,17 @@ document.addEventListener('input', (e) => {
     else { const v = parseInt(raw, 10); s.reps = Number.isFinite(v) ? v : null; }
     save();
     refreshPRs(w, +t.dataset.ei);
+  } else if (t.matches('[data-c]')) {
+    const w = editing(); if (!w) return;
+    const ei = +t.dataset.ei;
+    const en = w.entries[ei];
+    const card = document.getElementById(`entry-${ei}`);
+    const num = (f, parse) => { const v = parse(card.querySelector(`[data-c="${f}"]`).value.replace(',', '.').trim()); return Number.isFinite(v) ? v : null; };
+    const m = num('min', (x) => parseInt(x, 10)), sec = num('sec', (x) => parseInt(x, 10));
+    en.cardio.sec = m == null && sec == null ? null : (m || 0) * 60 + (sec || 0);
+    en.cardio.value = num('value', parseFloat);
+    save();
+    card.querySelector('.cardio-derived').textContent = cardioDerived(en);
   } else if (t.matches('[data-notes]')) {
     const w = editing(); if (w) { w.notes = t.value; save(); }
   } else if (t.matches('[data-newex]') && view.newEx) {
@@ -1077,7 +1221,7 @@ document.addEventListener('input', (e) => {
 // Tapping an empty kg/reps box fills in last time's number, selected so you can type over it.
 document.addEventListener('focusin', (e) => {
   const t = e.target;
-  if (!t.matches('[data-f]') || t.value !== '' || !/^[0-9.]+$/.test(t.placeholder)) return;
+  if (!t.matches('[data-f], [data-c]') || t.value !== '' || !/^[0-9.]+$/.test(t.placeholder)) return;
   t.value = t.placeholder;
   t.dispatchEvent(new Event('input', { bubbles: true }));
   setTimeout(() => t.select(), 0);
