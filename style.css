@@ -210,7 +210,13 @@ details.table td:last-child { text-align: right; }
 .heat .c.l4 { background: var(--heat-4); }
 .heat .c.future { visibility: hidden; }
 .heat .c.today { outline: 2px solid var(--ink-2); outline-offset: -2px; }
-.heat-legend { display: flex; gap: 3px; align-items: center; justify-content: flex-end; font-size: 11px; color: var(--ink-3); margin-top: 6px; }
+.heat .c { display: block; width: 100%; border: 0; padding: 0; margin: 0; font: inherit; -webkit-appearance: none; appearance: none; }
+button.c { cursor: pointer; }
+.heat-months { display: grid; gap: 3px; margin: 0 0 3px 18px; height: 13px; font-size: 10px; color: var(--ink-3); }
+.heat-months span { white-space: nowrap; line-height: 1; }
+.heat-days { width: 12px; }
+.heat-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--ink-3); }
+.heat-legend { display: flex; gap: 3px; align-items: center; font-size: 11px; color: var(--ink-3); }
 .heat-legend i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
 
 .hbar { display: grid; grid-template-columns: 84px 1fr 40px; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
@@ -244,14 +250,7 @@ details.table td:last-child { text-align: right; }
 .welcome-lines { font-size: 13px; line-height: 1.8; }
 .welcome-lines .k { display: inline-block; width: 11ch; color: var(--ink-2); }
 .welcome-lines .k::before { content: "› "; color: var(--accent); }
-.week-strip { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); text-align: center; }
-.week-strip .day { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-radius: 6px; }
-.week-strip .dl { font-size: 11px; color: var(--ink-3); }
-.week-strip .dm { font-size: 18px; line-height: 1.1; color: var(--ink-3); }
-.week-strip .done .dm { color: var(--accent); }
-.week-strip .today { outline: 1px solid var(--ink-3); outline-offset: -1px; }
-.week-strip .today .dl { color: var(--ink); font-weight: 700; }
-.week-strip .future { opacity: 0.5; }
+.welcome-cal { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 
 /* Exercise library */
 .lib-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; text-align: left; background: var(--surface); border: 0; border-bottom: 1px solid var(--line); padding: 12px; }

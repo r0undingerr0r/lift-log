@@ -301,16 +301,6 @@ function renderHome() {
   const hour = now.getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const streak = weekStreak();
-  const today = startOfDay(now);
-  const trainedDays = new Set(thisWeek.map((w) => startOfDay(new Date(w.start)).getTime()));
-  const strip = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter, i) => {
-    const d = addDays(ws, i);
-    const done = trainedDays.has(d.getTime());
-    const cls = ['day', done ? 'done' : '', d.getTime() === today.getTime() ? 'today' : '', d > today ? 'future' : ''].join(' ');
-    const label = `${d.toLocaleDateString('en-AU', { weekday: 'long' })}: ${done ? 'trained' : d > today ? 'coming up' : 'rest'}`;
-    return `<div class="${cls}" aria-label="${label}"><span class="dl">${letter}</span><span class="dm">${done ? '■' : d > today ? '·' : '□'}</span></div>`;
-  }).join('');
-
   return `
     <section class="welcome">
       <div class="welcome-title"><span class="brand">✻</span> Welcome back</div>
@@ -320,7 +310,7 @@ function renderHome() {
         <div><span class="k">streak</span> <b>${streak}</b> week${streak === 1 ? '' : 's'}</div>
         ${cardioTotals(thisWeek).sec ? `<div><span class="k">cardio</span> <b>${fmtMins(cardioTotals(thisWeek).sec)}</b> this week</div>` : ''}
       </div>
-      <div class="week-strip" role="img" aria-label="This week: ${thisWeek.length} workouts">${strip}</div>
+      <div class="welcome-cal">${heatmap(20)}</div>
     </section>
     ${needsBackup ? `<div class="banner">Your data only lives on this phone. <button class="link" data-act="nav" data-view="settings" style="padding:0">Export a backup</button></div>` : ''}
     <button class="btn primary big" data-act="start">&gt; start workout</button>
@@ -638,34 +628,59 @@ function weekStreak() {
   return n;
 }
 
+// GitHub-style training calendar: one column per week (Mon at top), newest week on the right.
+// Shade = how much you did that day: sets, plus 1 per 5 min of cardio.
 function heatmap(nWeeks) {
   const today = startOfDay(new Date());
   const first = addDays(weekStart(today), -7 * (nWeeks - 1));
   const byDay = new Map();
-  for (const w of state.workouts) {
+  for (const w of state.workouts) { // newest first, so the id kept per day is that day's latest workout
     const k = startOfDay(new Date(w.start)).getTime();
-    const cur = byDay.get(k) || { vol: 0, n: 0 };
-    cur.vol += workoutVolume(w); cur.n++;
+    const cur = byDay.get(k) || { score: 0, sets: 0, sec: 0, groups: new Set(), id: w.id };
+    cur.sets += workoutSets(w);
+    cur.sec += cardioTotals([w]).sec;
+    cur.score = cur.sets + cur.sec / 300;
+    workoutGroups(w).forEach((g) => cur.groups.add(g));
     byDay.set(k, cur);
   }
   let max = 0;
-  for (let i = 0; i < nWeeks * 7; i++) max = Math.max(max, (byDay.get(addDays(first, i).getTime()) || { vol: 0 }).vol);
-  let cells = '';
-  for (let i = 0; i < nWeeks * 7; i++) {
-    const d = addDays(first, i);
-    const v = byDay.get(d.getTime());
-    const lv = v ? Math.max(1, Math.ceil((v.vol / (max || 1)) * 4)) : 0;
-    const tip = v ? `${fmtDay(d)}: ${v.n} workout${v.n > 1 ? 's' : ''}, ${fmtKg(v.vol)}` : `${fmtDay(d)}: rest`;
-    const cls = ['c', `l${lv}`, d > today ? 'future' : '', d.getTime() === today.getTime() ? 'today' : ''].join(' ');
-    cells += `<div class="${cls}" data-tip="${esc(tip)}"></div>`;
+  for (let i = 0; i < nWeeks * 7; i++) max = Math.max(max, (byDay.get(addDays(first, i).getTime()) || { score: 0 }).score);
+
+  let cells = '', months = '', lastMonth = -1, activeDays = 0;
+  for (let wk = 0; wk < nWeeks; wk++) {
+    const mon = addDays(first, wk * 7);
+    const sun = addDays(mon, 6);
+    // Label a column when a new month starts in it (not the first column, so labels don't clip).
+    if (sun.getMonth() !== lastMonth) {
+      if (wk > 0) months += `<span style="grid-column:${wk + 1}">${sun.toLocaleDateString('en-AU', { month: 'short' })}</span>`;
+      lastMonth = sun.getMonth();
+    }
+    for (let dow = 0; dow < 7; dow++) {
+      const d = addDays(mon, dow);
+      const v = byDay.get(d.getTime());
+      if (v && d <= today) activeDays++;
+      const lv = v ? Math.max(1, Math.ceil((v.score / (max || 1)) * 4)) : 0;
+      const bits = v
+        ? [[...v.groups].join(' / '), v.sets ? `${v.sets} set${v.sets === 1 ? '' : 's'}` : '', v.sec ? `${fmtMins(v.sec)} cardio` : ''].filter(Boolean).join(' · ')
+        : 'rest';
+      const tip = `${d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}: ${bits}`;
+      const cls = ['c', `l${lv}`, d > today ? 'future' : '', d.getTime() === today.getTime() ? 'today' : ''].join(' ');
+      cells += v
+        ? `<button class="${cls}" data-act="open-workout" data-id="${v.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}"></button>`
+        : `<div class="${cls}" data-tip="${esc(tip)}"></div>`;
+    }
   }
   return `
     <div class="chart heatbox">
+      <div class="heat-months" style="grid-template-columns:repeat(${nWeeks},1fr)">${months}</div>
       <div class="heat-wrap">
         <div class="heat-days"><span>M</span><span></span><span>W</span><span></span><span>F</span><span></span><span>S</span></div>
-        <div class="heat" role="img" aria-label="Training calendar, last ${nWeeks} weeks">${cells}</div>
+        <div class="heat" role="group" aria-label="Training calendar, last ${nWeeks} weeks">${cells}</div>
       </div>
-      <div class="heat-legend">Less <i style="background:var(--heat-0)"></i><i style="background:var(--heat-1)"></i><i style="background:var(--heat-2)"></i><i style="background:var(--heat-3)"></i><i style="background:var(--heat-4)"></i> More volume</div>
+      <div class="heat-foot">
+        <span>${activeDays} training day${activeDays === 1 ? '' : 's'} in ${nWeeks} weeks</span>
+        <span class="heat-legend">less <i style="background:var(--heat-0)"></i><i style="background:var(--heat-1)"></i><i style="background:var(--heat-2)"></i><i style="background:var(--heat-3)"></i><i style="background:var(--heat-4)"></i> more</span>
+      </div>
       <div class="tip" hidden></div>
     </div>`;
 }
@@ -913,10 +928,6 @@ function renderStats() {
     <div class="card">
       ${chartHead(`Workouts per ${RANGE_UNIT[rW]}`, 'workouts')}
       ${barChart(countItems, { title: `Workouts per ${RANGE_UNIT[rW]}`, integer: true, axisFmt: (v) => String(v) })}
-    </div>
-    <div class="card">
-      <div class="small muted" style="margin-bottom:8px">Training calendar · last 16 weeks</div>
-      ${heatmap(16)}
     </div>
 
     <h2>Volume</h2>
