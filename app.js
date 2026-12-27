@@ -339,7 +339,7 @@ function renderEditor(w, isActive) {
         </div>`;
     }).join('');
     return `
-      <div class="card" id="entry-${ei}">
+      <div class="card" id="entry-${ei}" data-ei="${ei}">
         <div class="entry-head">
           <h3>${esc(ex.name)}</h3>
           <button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>
@@ -364,7 +364,7 @@ function renderEditor(w, isActive) {
       <div class="label">muscle groups today${groups.length ? '' : ' · tap to filter exercises'}</div>
       <div class="chips">${groupButtons}</div>
     </div>
-    ${entries || '<p class="muted">Pick an exercise from the dropdown below.</p>'}
+    ${entries ? `${w.entries.length > 1 ? '<div class="label">hold an exercise to drag it into a new spot</div>' : ''}<div class="entries">${entries}</div>` : '<p class="muted">Pick an exercise from the picker below.</p>'}
     ${view.newEx ? renderNewExercise() : exerciseDropdown(groups)}
     <h2>Notes</h2>
     <textarea data-notes placeholder="How did it feel? Anything to remember next time?">${esc(w.notes || '')}</textarea>
@@ -386,7 +386,7 @@ function cardioCard(en, ei, ex, last) {
   const curM = c.sec != null ? Math.floor(c.sec / 60) : '';
   const curS = c.sec != null && c.sec % 60 ? c.sec % 60 : '';
   return `
-    <div class="card" id="entry-${ei}">
+    <div class="card" id="entry-${ei}" data-ei="${ei}">
       <div class="entry-head">
         <h3>${esc(ex.name)}</h3>
         <button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>
@@ -1311,3 +1311,90 @@ render();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+
+/* ---------- Reorder: hold an exercise, then drag it ---------- */
+// While dragging, every card shrinks to its title row so the list is short enough to move around in.
+const drag = { timer: null, card: null, startX: 0, startY: 0, grabY: 0, y: 0, scrollRaf: 0 };
+
+function dragPoint(e) { const p = e.touches ? e.touches[0] : e; return { x: p.clientX, y: p.clientY }; }
+
+function dragPrepare(e) {
+  if (e.button > 0 || drag.card) return;
+  const card = e.target.closest('.entries > .card');
+  if (!card || e.target.closest('input, button, select, textarea')) return;
+  if (document.querySelectorAll('.entries > .card').length < 2) return;
+  const p = dragPoint(e);
+  drag.startX = p.x; drag.startY = p.y; drag.y = p.y;
+  clearTimeout(drag.timer);
+  drag.timer = setTimeout(() => dragStart(card), 380);
+}
+
+function dragStart(card) {
+  drag.timer = null;
+  const list = card.parentElement;
+  const before = card.getBoundingClientRect();
+  list.classList.add('reordering');
+  card.classList.add('dragging');
+  // Shrinking the cards moves everything: scroll so the held card stays under the finger.
+  const after = card.getBoundingClientRect();
+  window.scrollBy(0, after.top - before.top - Math.min(drag.y - before.top, after.height / 2));
+  const now = card.getBoundingClientRect();
+  drag.grabY = Math.min(Math.max(drag.y - now.top, 0), now.height);
+  drag.card = card;
+  if (navigator.vibrate) navigator.vibrate(15);
+  dragAutoScroll();
+}
+
+function dragPlace() {
+  const card = drag.card;
+  card.style.transform = '';
+  const list = card.parentElement;
+  const mid = drag.y - drag.grabY + card.offsetHeight / 2;
+  const others = [...list.children].filter((c) => c !== card);
+  const next = others.find((c) => { const r = c.getBoundingClientRect(); return mid < r.top + r.height / 2; });
+  if (next) { if (card.nextElementSibling !== next) list.insertBefore(card, next); }
+  else if (list.lastElementChild !== card) list.appendChild(card);
+  card.style.transform = `translateY(${drag.y - drag.grabY - card.getBoundingClientRect().top}px)`;
+}
+
+// Near the top or bottom of the screen, keep scrolling so you can drag past what's visible.
+function dragAutoScroll() {
+  if (!drag.card) return;
+  const edge = 80, h = window.innerHeight - 70; // 70 ≈ tab bar
+  const dy = drag.y < edge ? -(edge - drag.y) / 6 : drag.y > h - edge ? (drag.y - (h - edge)) / 6 : 0;
+  if (dy) { window.scrollBy(0, dy); dragPlace(); }
+  drag.scrollRaf = requestAnimationFrame(dragAutoScroll);
+}
+
+function dragMove(e) {
+  const p = dragPoint(e);
+  if (drag.timer && Math.hypot(p.x - drag.startX, p.y - drag.startY) > 8) { clearTimeout(drag.timer); drag.timer = null; }
+  if (!drag.card) return;
+  if (e.cancelable) e.preventDefault(); // stop the page scrolling while dragging
+  drag.y = p.y;
+  dragPlace();
+}
+
+function dragEnd() {
+  clearTimeout(drag.timer); drag.timer = null;
+  const card = drag.card;
+  if (!card) return;
+  drag.card = null;
+  cancelAnimationFrame(drag.scrollRaf);
+  const order = [...card.parentElement.children].map((c) => +c.dataset.ei);
+  const w = editing();
+  const moved = order.some((ei, i) => ei !== i);
+  if (w && moved) { w.entries = order.map((ei) => w.entries[ei]); save(); }
+  render();
+  const el = document.getElementById(`entry-${order.indexOf(+card.dataset.ei)}`);
+  if (el) el.scrollIntoView({ block: 'center' });
+}
+
+document.addEventListener('touchstart', dragPrepare, { passive: true });
+document.addEventListener('touchmove', dragMove, { passive: false });
+document.addEventListener('touchend', dragEnd);
+document.addEventListener('touchcancel', dragEnd);
+document.addEventListener('mousedown', dragPrepare);
+document.addEventListener('mousemove', dragMove);
+document.addEventListener('mouseup', dragEnd);
+document.addEventListener('contextmenu', (e) => { if (drag.card || drag.timer) e.preventDefault(); });
