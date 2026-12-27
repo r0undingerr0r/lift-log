@@ -9,7 +9,7 @@ const KEY = 'liftlog.v1'; // storage key stays the same; data format is versione
 const VERSION = 2;
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core']; // muscle groups
 const CARDIO = 'Cardio';
-const APP_VERSION = 'v11'; // keep in step with CACHE in sw.js
+const APP_VERSION = 'v12'; // keep in step with CACHE in sw.js
 const ALL_GROUPS = [...GROUPS, CARDIO]; // the buttons at the top of a workout
 const LIBRARY = {
   Chest: ['Bench Press', 'Incline Bench Press', 'Decline Bench Press', 'Dumbbell Bench Press', 'Incline Dumbbell Press',
@@ -200,7 +200,7 @@ function lastTime(exerciseId, w) {
 const e1rm = (s) => (s.reps > 0 && s.kg > 0 ? Math.round((s.reps === 1 ? s.kg : s.kg * (1 + s.reps / 30)) * 10) / 10 : 0);
 const setsVolume = (sets) => sets.reduce((a, s) => a + (s.kg || 0) * s.reps, 0);
 
-// Best weight / e1RM / session volume for an exercise across workouts before `w`. null = never done.
+// Best weight / e1RM / session volume / most reps at each weight, for an exercise across workouts before `w`. null = never done.
 function priorBests(exerciseId, w) {
   const before = new Date(w.start);
   let b = null;
@@ -210,8 +210,11 @@ function priorBests(exerciseId, w) {
       if (en.exerciseId !== exerciseId) continue;
       const sets = doneSets(en);
       if (!sets.length) continue;
-      b = b || { kg: 0, e1rm: 0, vol: 0 };
-      for (const s of sets) { b.kg = Math.max(b.kg, s.kg || 0); b.e1rm = Math.max(b.e1rm, e1rm(s)); }
+      b = b || { kg: 0, e1rm: 0, vol: 0, repsAt: {} };
+      for (const s of sets) {
+        b.kg = Math.max(b.kg, s.kg || 0); b.e1rm = Math.max(b.e1rm, e1rm(s));
+        if (s.kg > 0) b.repsAt[s.kg] = Math.max(b.repsAt[s.kg] || 0, s.reps);
+      }
       b.vol = Math.max(b.vol, setsVolume(sets));
     }
   }
@@ -231,12 +234,34 @@ function entryPRs(en, w) {
   if (hk.s.kg > prior.kg) { mark(hk.i, 'weight'); out.list.push({ type: 'Weight', value: `${fmtNum(hk.s.kg)} kg`, prev: `${fmtNum(prior.kg)} kg` }); }
   const he = top(e1rm);
   if (e1rm(he.s) > prior.e1rm) { mark(he.i, '1rm'); out.list.push({ type: 'Est. 1RM', value: `${fmtNum(e1rm(he.s))} kg`, prev: `${fmtNum(prior.e1rm)} kg` }); }
+  // Reps: beating your most reps at a weight you've lifted before. Every such set gets a ★; the list names the heaviest.
+  const repHits = sets.filter(({ s }) => prior.repsAt[s.kg] && s.reps > prior.repsAt[s.kg]);
+  repHits.forEach(({ i }) => mark(i, 'reps'));
+  if (repHits.length) {
+    const { s } = repHits.reduce((a, b) => (b.s.kg > a.s.kg || (b.s.kg === a.s.kg && b.s.reps > a.s.reps) ? b : a));
+    out.list.push({ type: 'Reps', value: `${s.reps} × ${fmtNum(s.kg)} kg`, prev: `${prior.repsAt[s.kg]} reps` });
+  }
   const vol = setsVolume(sets.map(({ s }) => s));
   if (vol > prior.vol) out.list.push({ type: 'Volume', value: fmtKg(vol), prev: fmtKg(prior.vol) });
   return out;
 }
+// Records to beat in the open exercise: heaviest weight, most reps at the weight you're on, best session volume.
+function recordsLine(en, w) {
+  const prior = priorBests(en.exerciseId, w);
+  if (!prior) return '';
+  const kgNow = (en.sets.filter((s) => s.kg > 0).pop() || {}).kg; // the latest set's weight
+  const last = lastTime(en.exerciseId, w);
+  const kg = kgNow || (last ? Math.max(0, ...last.sets.map((s) => s.kg || 0)) : 0);
+  const parts = [`heaviest ${fmtNum(prior.kg)} kg`];
+  if (kg && prior.repsAt[kg]) parts.push(`most reps at ${fmtNum(kg)} kg: ${prior.repsAt[kg]}`);
+  else if (kg) parts.push(`first time at ${fmtNum(kg)} kg`);
+  parts.push(`best volume ${fmtKg(prior.vol)}`);
+  return `Records: ${parts.map(keepTogether).join(' · ')}`;
+}
 const workoutPRCount = (w) => w.entries.reduce((t, en) => t + entryPRs(en, w).list.length, 0);
-const prLine = (pr) => (pr.list.length ? `★ new PR · ${pr.list.map((p) => `${p.type} ${p.value}`).join(' · ')}` : '');
+// Non-breaking spaces, so a line only wraps between records, never inside "80 kg".
+const keepTogether = (t) => t.replace(/ /g, '\u00a0');
+const prLine = (pr) => (pr.list.length ? `★ new PR · ${pr.list.map((p) => keepTogether(`${p.type} ${p.value}`)).join(' · ')}` : '');
 const setNum = (si, pr) => `${si + 1}${pr.sets[si] ? '<i class="pr" title="Personal record">★</i>' : ''}`;
 
 // Update the ★ badges in one exercise card without re-rendering (keeps the keyboard open).
@@ -247,6 +272,8 @@ function refreshPRs(w, ei) {
   card.querySelectorAll('.set-row .n[data-si]').forEach((n) => { n.innerHTML = setNum(+n.dataset.si, pr); });
   const line = card.querySelector('.pr-line');
   if (line) line.textContent = prLine(pr);
+  const rec = card.querySelector('.records');
+  if (rec) rec.textContent = recordsLine(w.entries[ei], w);
 }
 
 let toastTimer;
@@ -346,6 +373,7 @@ function renderEditor(w, isActive) {
           ${en === view.openEn ? `<button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
         </div>
         <div class="last">${last ? `Last time (${fmtDay(new Date(last.date))}): ${last.sets.map(fmtSet).join(' · ')}` : 'First time logging this'}</div>
+        <div class="last records">${recordsLine(en, w)}</div>
         <div class="pr-line">${prLine(pr)}</div>
         ${en.sets.length ? `<div class="set-row head"><span>Set</span><span style="text-align:center">kg</span><span style="text-align:center">Reps</span><span></span></div>` : ''}
         ${rows}
@@ -830,6 +858,7 @@ function exerciseSection() {
 
   // Walk sessions oldest → newest: all-time bests, PR events, and per-session e1RM.
   let heaviest = null, best1rm = null, bestSession = null;
+  const repsAt = {};
   const sessions = [], prEvents = [];
   for (const w of state.workouts.slice().reverse()) {
     for (const en of w.entries) {
@@ -844,6 +873,9 @@ function exerciseSection() {
       if (!first && topKg.kg > heaviest.kg) prEvents.push({ d, type: 'Weight', value: fmtSet(topKg) });
       if (!first && e1rm(top1) > best1rm.v) prEvents.push({ d, type: 'Est. 1RM', value: `${fmtNum(e1rm(top1))} kg` });
       if (!first && vol > bestSession.vol) prEvents.push({ d, type: 'Volume', value: fmtKg(vol) });
+      const repHit = sets.filter((s) => repsAt[s.kg] && s.reps > repsAt[s.kg]).sort((a, b) => b.kg - a.kg || b.reps - a.reps)[0];
+      if (repHit) prEvents.push({ d, type: 'Reps', value: `${repHit.reps} × ${fmtNum(repHit.kg)} kg` });
+      for (const s of sets) if (s.kg > 0) repsAt[s.kg] = Math.max(repsAt[s.kg] || 0, s.reps);
       if (first || topKg.kg > heaviest.kg || (topKg.kg === heaviest.kg && topKg.reps > heaviest.reps)) heaviest = { ...topKg, d };
       if (first || e1rm(top1) > best1rm.v) best1rm = { v: e1rm(top1), d };
       if (first || vol > bestSession.vol) bestSession = { vol, d };
