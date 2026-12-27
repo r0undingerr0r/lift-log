@@ -9,7 +9,7 @@ const KEY = 'liftlog.v1'; // storage key stays the same; data format is versione
 const VERSION = 2;
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core']; // muscle groups
 const CARDIO = 'Cardio';
-const APP_VERSION = 'v10'; // keep in step with CACHE in sw.js
+const APP_VERSION = 'v11'; // keep in step with CACHE in sw.js
 const ALL_GROUPS = [...GROUPS, CARDIO]; // the buttons at the top of a workout
 const LIBRARY = {
   Chest: ['Bench Press', 'Incline Bench Press', 'Decline Bench Press', 'Dumbbell Bench Press', 'Incline Dumbbell Press',
@@ -259,7 +259,7 @@ function toast(msg) {
 
 /* ---------- view state ---------- */
 
-const view = { tab: 'log', detailId: null, statsEx: null, newEx: null, sub: null, editEx: null, exDraft: null, summaryId: null, ranges: {}, pickOpen: false, pickGroup: null };
+const view = { tab: 'log', detailId: null, statsEx: null, newEx: null, sub: null, editEx: null, exDraft: null, summaryId: null, ranges: {}, pickOpen: false, pickGroup: null, openEn: null };
 
 function editing() {
   if (view.tab === 'history' && view.detailId) return state.workouts.find((w) => w.id === view.detailId) || null;
@@ -340,10 +340,10 @@ function renderEditor(w, isActive) {
         </div>`;
     }).join('');
     return `
-      <div class="card" id="entry-${ei}" data-ei="${ei}">
-        <div class="entry-head">
+      <div class="card ${en === view.openEn ? 'open' : 'collapsed'}" id="entry-${ei}" data-ei="${ei}">
+        <div class="entry-head" data-act="toggle-entry" data-ei="${ei}" aria-expanded="${en === view.openEn}">
           <h3>${esc(ex.name)}</h3>
-          <button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>
+          ${en === view.openEn ? `<button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
         </div>
         <div class="last">${last ? `Last time (${fmtDay(new Date(last.date))}): ${last.sets.map(fmtSet).join(' · ')}` : 'First time logging this'}</div>
         <div class="pr-line">${prLine(pr)}</div>
@@ -365,7 +365,7 @@ function renderEditor(w, isActive) {
       <div class="label">muscle groups today${groups.length ? '' : ' · tap to filter exercises'}</div>
       <div class="chips">${groupButtons}</div>
     </div>
-    ${entries ? `${w.entries.length > 1 ? '<div class="label">hold an exercise to drag it into a new spot</div>' : ''}<div class="entries">${entries}</div>` : '<p class="muted">Pick an exercise from the picker below.</p>'}
+    ${entries ? `${w.entries.length > 1 ? '<div class="label">tap an exercise to open it · hold to drag it</div>' : '<div class="label">tap an exercise to open it</div>'}<div class="entries">${entries}</div>` : '<p class="muted">Pick an exercise from the picker below.</p>'}
     ${view.newEx ? renderNewExercise() : exerciseDropdown(groups)}
     <h2>Notes</h2>
     <textarea data-notes placeholder="How did it feel? Anything to remember next time?">${esc(w.notes || '')}</textarea>
@@ -387,10 +387,10 @@ function cardioCard(en, ei, ex, last) {
   const curM = c.sec != null ? Math.floor(c.sec / 60) : '';
   const curS = c.sec != null && c.sec % 60 ? c.sec % 60 : '';
   return `
-    <div class="card" id="entry-${ei}" data-ei="${ei}">
-      <div class="entry-head">
+    <div class="card ${en === view.openEn ? 'open' : 'collapsed'}" id="entry-${ei}" data-ei="${ei}">
+      <div class="entry-head" data-act="toggle-entry" data-ei="${ei}" aria-expanded="${en === view.openEn}">
         <h3>${esc(ex.name)}</h3>
-        <button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>
+        ${en === view.openEn ? `<button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
       </div>
       <div class="last">${last && last.cardio ? `Last time (${fmtDay(new Date(last.date))}): ${fmtCardio(last.cardio)}` : 'First time logging this'}</div>
       <div class="cardio-row head"><span>min</span><span>sec</span><span>${c.metric === 'km' ? 'distance' : 'calories'}</span><span></span></div>
@@ -444,6 +444,13 @@ function renderNewExercise() {
     </div>`;
 }
 
+// Shown on a closed exercise: how much is logged so far.
+function entrySummary(en) {
+  if (en.cardio) return en.cardio.sec ? fmtCardio(en.cardio) : '';
+  const n = doneSets(en).length;
+  return n ? `${n} set${n === 1 ? '' : 's'}` : '';
+}
+
 function addEntry(exerciseId) {
   const w = editing();
   if (!w) return;
@@ -454,6 +461,7 @@ function addEntry(exerciseId) {
   } else {
     w.entries.push({ exerciseId, sets: [{ kg: null, reps: null }] });
   }
+  view.openEn = w.entries[w.entries.length - 1];
   save(); render();
   const el = document.getElementById(`entry-${w.entries.length - 1}`);
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1172,6 +1180,14 @@ const actions = {
     const w = editing(); w.entries[+t.dataset.ei].sets.splice(+t.dataset.si, 1);
     save(); render();
   },
+  'toggle-entry'(t) {
+    if (Date.now() - drag.endedAt < 400) return; // letting go after a drag isn't a tap
+    const en = editing().entries[+t.dataset.ei];
+    view.openEn = view.openEn === en ? null : en;
+    render();
+    const el = document.getElementById(`entry-${t.dataset.ei}`);
+    if (view.openEn && el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+  },
   'remove-entry'(t) {
     const w = editing(); const en = w.entries[+t.dataset.ei];
     if (!confirm(`Remove ${exById(en.exerciseId).name} from this workout?`)) return;
@@ -1316,7 +1332,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 /* ---------- Reorder: hold an exercise, then drag it ---------- */
 // While dragging, every card shrinks to its title row so the list is short enough to move around in.
-const drag = { timer: null, card: null, startX: 0, startY: 0, grabY: 0, y: 0, scrollRaf: 0 };
+const drag = { endedAt: 0, timer: null, card: null, startX: 0, startY: 0, grabY: 0, y: 0, scrollRaf: 0 };
 
 function dragPoint(e) { const p = e.touches ? e.touches[0] : e; return { x: p.clientX, y: p.clientY }; }
 
@@ -1381,7 +1397,7 @@ function dragEnd() {
   clearTimeout(drag.timer); drag.timer = null;
   const card = drag.card;
   if (!card) return;
-  drag.card = null;
+  drag.card = null; drag.endedAt = Date.now();
   cancelAnimationFrame(drag.scrollRaf);
   const order = [...card.parentElement.children].map((c) => +c.dataset.ei);
   const w = editing();
