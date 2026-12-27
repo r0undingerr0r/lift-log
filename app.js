@@ -9,7 +9,7 @@ const KEY = 'liftlog.v1'; // storage key stays the same; data format is versione
 const VERSION = 2;
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core']; // muscle groups
 const CARDIO = 'Cardio';
-const APP_VERSION = 'v12'; // keep in step with CACHE in sw.js
+const APP_VERSION = 'v13'; // keep in step with CACHE in sw.js
 const ALL_GROUPS = [...GROUPS, CARDIO]; // the buttons at the top of a workout
 const LIBRARY = {
   Chest: ['Bench Press', 'Incline Bench Press', 'Decline Bench Press', 'Dumbbell Bench Press', 'Incline Dumbbell Press',
@@ -286,7 +286,7 @@ function toast(msg) {
 
 /* ---------- view state ---------- */
 
-const view = { tab: 'log', detailId: null, statsEx: null, newEx: null, sub: null, editEx: null, exDraft: null, summaryId: null, ranges: {}, pickOpen: false, pickGroup: null, openEn: null };
+const view = { tab: 'log', detailId: null, statsEx: null, newEx: null, sub: null, editEx: null, exDraft: null, summaryId: null, ranges: {}, pickOpen: false, pickGroup: null, openEn: null, menuEn: null, swapEn: null, swapGroup: null };
 
 function editing() {
   if (view.tab === 'history' && view.detailId) return state.workouts.find((w) => w.id === view.detailId) || null;
@@ -370,8 +370,9 @@ function renderEditor(w, isActive) {
       <div class="card ${en === view.openEn ? 'open' : 'collapsed'}" id="entry-${ei}" data-ei="${ei}">
         <div class="entry-head" data-act="toggle-entry" data-ei="${ei}" aria-expanded="${en === view.openEn}">
           <h3>${esc(ex.name)}</h3>
-          ${en === view.openEn ? `<button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
+          ${en === view.openEn ? `<button class="icon-btn" data-act="entry-menu" data-ei="${ei}" aria-label="Change or remove ${esc(ex.name)}" aria-expanded="${view.menuEn === en}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
         </div>
+        ${entryMenu(en, ei, ex, w)}
         <div class="last">${last ? `Last time (${fmtDay(new Date(last.date))}): ${last.sets.map(fmtSet).join(' · ')}` : 'First time logging this'}</div>
         <div class="last records">${recordsLine(en, w)}</div>
         <div class="pr-line">${prLine(pr)}</div>
@@ -418,8 +419,9 @@ function cardioCard(en, ei, ex, last) {
     <div class="card ${en === view.openEn ? 'open' : 'collapsed'}" id="entry-${ei}" data-ei="${ei}">
       <div class="entry-head" data-act="toggle-entry" data-ei="${ei}" aria-expanded="${en === view.openEn}">
         <h3>${esc(ex.name)}</h3>
-        ${en === view.openEn ? `<button class="icon-btn" data-act="remove-entry" data-ei="${ei}" aria-label="Remove ${esc(ex.name)}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
+        ${en === view.openEn ? `<button class="icon-btn" data-act="entry-menu" data-ei="${ei}" aria-label="Change or remove ${esc(ex.name)}" aria-expanded="${view.menuEn === en}">⋯</button>` : `<span class="entry-sum">${entrySummary(en)}</span>`}
       </div>
+      ${entryMenu(en, ei, ex, w)}
       <div class="last">${last && last.cardio ? `Last time (${fmtDay(new Date(last.date))}): ${fmtCardio(last.cardio)}` : 'First time logging this'}</div>
       <div class="cardio-row head"><span>min</span><span>sec</span><span>${c.metric === 'km' ? 'distance' : 'calories'}</span><span></span></div>
       <div class="cardio-row">
@@ -436,20 +438,47 @@ function cardioCard(en, ei, ex, last) {
 
 // Exercise picker, limited to the muscle groups switched on (all groups if none are).
 // Each group folds open on tap; opening one closes the others so the list stays short.
+// The folding group rows used by both pickers (add and change).
+function pickerSections(groups, openG, groupAct, exAct, currentId) {
+  return groups.map(({ g, list }) => {
+    const open = g === openG;
+    return `
+      <button class="pick-group ${open ? 'on' : ''}" data-act="${groupAct}" data-group="${g}" aria-expanded="${open}">
+        <span>${g}</span><span class="pick-n">${list.length}</span>
+      </button>
+      ${open ? `<div class="pick-list">${list.map((e) => `<button class="pick-ex ${e.id === currentId ? 'current' : ''}" data-act="${exAct}" data-id="${e.id}">${esc(e.name)}</button>`).join('')}</div>` : ''}`;
+  }).join('');
+}
+
+const groupLists = (gs) => gs
+  .map((g) => ({ g, list: state.exercises.filter((e) => e.group === g && !e.archived).sort((a, b) => a.name.localeCompare(b.name)) }))
+  .filter((x) => x.list.length);
+
+// Under ⋯ on an open exercise: change it to a different exercise (sets are kept), or remove it.
+function entryMenu(en, ei, ex, w) {
+  if (view.menuEn !== en) return '';
+  if (view.swapEn !== en) return `
+    <div class="entry-menu">
+      <button class="btn" data-act="swap-start" data-ei="${ei}">change exercise</button>
+      <button class="btn danger" data-act="remove-entry" data-ei="${ei}">remove</button>
+    </div>`;
+  // Same kind only (lifts ↔ lifts, cardio ↔ cardio): the groups switched on for today, plus this exercise's own group.
+  const sel = w.groups || [];
+  const gs = en.cardio ? [CARDIO] : GROUPS.filter((g) => !sel.length || sel.includes(g) || g === ex.group || !sel.some((x) => GROUPS.includes(x)));
+  return `
+    <div class="picker swap">
+      <div class="label">change ${esc(ex.name)} to…</div>
+      ${pickerSections(groupLists(gs), gs.length === 1 ? gs[0] : view.swapGroup, 'swap-group', 'swap-ex', ex.id)}
+      <button class="btn" data-act="swap-cancel">cancel</button>
+    </div>`;
+}
+
 function exerciseDropdown(selected) {
   const groups = (selected.length ? ALL_GROUPS.filter((g) => selected.includes(g)) : ALL_GROUPS)
     .map((g) => ({ g, list: state.exercises.filter((e) => e.group === g && !e.archived).sort((a, b) => a.name.localeCompare(b.name)) }))
     .filter((x) => x.list.length);
   if (!view.pickOpen) return `<button class="btn ex-select" data-act="pick-toggle">+ add exercise ▾</button>`;
-  const openG = groups.length === 1 ? groups[0].g : view.pickGroup;
-  const sections = groups.map(({ g, list }) => {
-    const open = g === openG;
-    return `
-      <button class="pick-group ${open ? 'on' : ''}" data-act="pick-group" data-group="${g}" aria-expanded="${open}">
-        <span>${g}</span><span class="pick-n">${list.length}</span>
-      </button>
-      ${open ? `<div class="pick-list">${list.map((e) => `<button class="pick-ex" data-act="pick-ex" data-id="${e.id}">${esc(e.name)}</button>`).join('')}</div>` : ''}`;
-  }).join('');
+  const sections = pickerSections(groups, groups.length === 1 ? groups[0].g : view.pickGroup, 'pick-group', 'pick-ex');
   return `
     <div class="card picker">
       <button class="btn ex-select" data-act="pick-toggle">+ add exercise ▴</button>
@@ -1216,9 +1245,32 @@ const actions = {
     if (Date.now() - drag.endedAt < 400) return; // letting go after a drag isn't a tap
     const en = editing().entries[+t.dataset.ei];
     view.openEn = view.openEn === en ? null : en;
+    view.menuEn = view.swapEn = null;
     render();
     const el = document.getElementById(`entry-${t.dataset.ei}`);
     if (view.openEn && el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+  },
+  'entry-menu'(t) {
+    const en = editing().entries[+t.dataset.ei];
+    view.menuEn = view.menuEn === en ? null : en; view.swapEn = null;
+    render();
+  },
+  'swap-start'(t) {
+    const en = editing().entries[+t.dataset.ei];
+    view.swapEn = en; view.swapGroup = exById(en.exerciseId).group;
+    render();
+  },
+  'swap-group'(t) { view.swapGroup = view.swapGroup === t.dataset.group ? null : t.dataset.group; render(); },
+  'swap-cancel'() { view.menuEn = view.swapEn = null; render(); },
+  'swap-ex'(t) {
+    const w = editing(); const en = view.swapEn;
+    if (!w || !en) return;
+    en.exerciseId = t.dataset.id;
+    const g = exById(en.exerciseId).group;
+    if (w.groups && w.groups.length && !w.groups.includes(g)) w.groups = ALL_GROUPS.filter((x) => x === g || w.groups.includes(x));
+    view.menuEn = view.swapEn = null;
+    save(); render();
+    toast(`Changed to ${exById(en.exerciseId).name}`);
   },
   'remove-entry'(t) {
     const w = editing(); const en = w.entries[+t.dataset.ei];

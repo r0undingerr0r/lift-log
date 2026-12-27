@@ -169,6 +169,11 @@ textarea { min-height: 70px; resize: vertical; }
 .entries > .card.dragging { position: relative; z-index: 5; border-color: var(--accent); background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--surface); box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 .entries > .card.dragging h3 { color: var(--accent); }
 .picker { padding: 8px; }
+.entry-menu { display: flex; gap: 8px; margin: 0 0 10px; }
+.entry-menu .btn { margin: 0; padding: 10px; }
+.picker.swap { border: 1px dashed var(--accent); border-radius: 8px; margin: 0 0 10px; }
+.picker.swap .btn { margin-top: 6px; }
+.pick-ex.current { color: var(--accent); font-weight: 700; }
 .picker .ex-select { margin: 0 0 6px; }
 .pick-group {
   display: flex; justify-content: space-between; align-items: center; width: 100%;
