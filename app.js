@@ -258,7 +258,7 @@ function toast(msg) {
 
 /* ---------- view state ---------- */
 
-const view = { tab: 'log', detailId: null, statsEx: null, newEx: null, sub: null, editEx: null, exDraft: null, summaryId: null, ranges: {} };
+const view = { tab: 'log', detailId: null, statsEx: null, newEx: null, sub: null, editEx: null, exDraft: null, summaryId: null, ranges: {}, pickOpen: false, pickGroup: null };
 
 function editing() {
   if (view.tab === 'history' && view.detailId) return state.workouts.find((w) => w.id === view.detailId) || null;
@@ -405,19 +405,28 @@ function cardioCard(en, ei, ex, last) {
     </div>`;
 }
 
-// Dropdown of exercises, limited to the muscle groups switched on (all groups if none are).
+// Exercise picker, limited to the muscle groups switched on (all groups if none are).
+// Each group folds open on tap; opening one closes the others so the list stays short.
 function exerciseDropdown(selected) {
-  const groups = selected.length ? ALL_GROUPS.filter((g) => selected.includes(g)) : ALL_GROUPS;
-  const opts = groups.map((g) => {
-    const list = state.exercises.filter((e) => e.group === g && !e.archived).sort((a, b) => a.name.localeCompare(b.name));
-    return list.length ? `<optgroup label="${g}">${list.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</optgroup>` : '';
+  const groups = (selected.length ? ALL_GROUPS.filter((g) => selected.includes(g)) : ALL_GROUPS)
+    .map((g) => ({ g, list: state.exercises.filter((e) => e.group === g && !e.archived).sort((a, b) => a.name.localeCompare(b.name)) }))
+    .filter((x) => x.list.length);
+  if (!view.pickOpen) return `<button class="btn ex-select" data-act="pick-toggle">+ add exercise ▾</button>`;
+  const openG = groups.length === 1 ? groups[0].g : view.pickGroup;
+  const sections = groups.map(({ g, list }) => {
+    const open = g === openG;
+    return `
+      <button class="pick-group ${open ? 'on' : ''}" data-act="pick-group" data-group="${g}" aria-expanded="${open}">
+        <span>${open ? '▾' : '▸'} ${g}</span><span class="pick-n">${list.length}</span>
+      </button>
+      ${open ? `<div class="pick-list">${list.map((e) => `<button class="pick-ex" data-act="pick-ex" data-id="${e.id}">${esc(e.name)}</button>`).join('')}</div>` : ''}`;
   }).join('');
   return `
-    <select class="ex-select" data-act-change="add-ex" aria-label="Add exercise">
-      <option value="" selected>+ add exercise ▾</option>
-      ${opts}
-      <optgroup label="Not listed?"><option value="__new">+ New exercise…</option></optgroup>
-    </select>`;
+    <div class="card picker">
+      <button class="btn ex-select" data-act="pick-toggle">+ add exercise ▴</button>
+      ${sections}
+      <button class="pick-group pick-new" data-act="pick-ex" data-id="__new"><span>+ New exercise…</span></button>
+    </div>`;
 }
 
 function renderNewExercise() {
@@ -1081,6 +1090,17 @@ const actions = {
     w.groups = w.groups.includes(g) ? w.groups.filter((x) => x !== g) : ALL_GROUPS.filter((x) => x === g || w.groups.includes(x));
     save(); render();
   },
+  'pick-toggle'() { view.pickOpen = !view.pickOpen; view.pickGroup = null; render(); },
+  'pick-group'(t) { view.pickGroup = view.pickGroup === t.dataset.group ? null : t.dataset.group; render(); },
+  'pick-ex'(t) {
+    view.pickOpen = false; view.pickGroup = null;
+    if (t.dataset.id === '__new') {
+      const w = editing();
+      view.newEx = { name: '', group: w && w.groups && w.groups.length === 1 ? w.groups[0] : null };
+      render();
+      const inp = document.querySelector('[data-newex]'); if (inp) inp.focus();
+    } else addEntry(t.dataset.id);
+  },
   'newex-group'(t) { view.newEx.group = t.dataset.group; render(); },
   'newex-cancel'() { view.newEx = null; render(); },
   'newex-save'() {
@@ -1249,13 +1269,6 @@ document.addEventListener('change', (e) => {
     w.start = old.toISOString();
     if (w.end) w.end = new Date(old.getTime() + dur).toISOString();
     sortWorkouts(); save(); render();
-  } else if (t.dataset.actChange === 'add-ex' && t.value) {
-    if (t.value === '__new') {
-      const w = editing();
-      view.newEx = { name: '', group: w && w.groups && w.groups.length === 1 ? w.groups[0] : null };
-      render();
-      const inp = document.querySelector('[data-newex]'); if (inp) inp.focus();
-    } else addEntry(t.value);
   } else if (t.dataset.actChange === 'stats-ex') {
     view.statsEx = t.value; render();
   } else if (t.id === 'import-file' && t.files[0]) {
