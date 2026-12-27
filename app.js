@@ -9,6 +9,7 @@ const KEY = 'liftlog.v1'; // storage key stays the same; data format is versione
 const VERSION = 2;
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core']; // muscle groups
 const CARDIO = 'Cardio';
+const APP_VERSION = 'v10'; // keep in step with CACHE in sw.js
 const ALL_GROUPS = [...GROUPS, CARDIO]; // the buttons at the top of a workout
 const LIBRARY = {
   Chest: ['Bench Press', 'Incline Bench Press', 'Decline Bench Press', 'Dumbbell Bench Press', 'Incline Dumbbell Press',
@@ -978,6 +979,7 @@ function renderSettings() {
     <div class="card small muted">
       ${state.workouts.length} workouts logged
     </div>
+    <p class="muted small" style="text-align:center">lift-log ${APP_VERSION}</p>
   `;
 }
 
