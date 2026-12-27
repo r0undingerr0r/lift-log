@@ -417,7 +417,7 @@ function exerciseDropdown(selected) {
     const open = g === openG;
     return `
       <button class="pick-group ${open ? 'on' : ''}" data-act="pick-group" data-group="${g}" aria-expanded="${open}">
-        <span>${open ? '▾' : '▸'} ${g}</span><span class="pick-n">${list.length}</span>
+        <span>${g}</span><span class="pick-n">${list.length}</span>
       </button>
       ${open ? `<div class="pick-list">${list.map((e) => `<button class="pick-ex" data-act="pick-ex" data-id="${e.id}">${esc(e.name)}</button>`).join('')}</div>` : ''}`;
   }).join('');
